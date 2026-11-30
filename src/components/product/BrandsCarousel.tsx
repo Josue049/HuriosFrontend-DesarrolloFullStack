@@ -9,28 +9,12 @@ import React, { useEffect, useRef } from "react";
  - Pausa on hover (accesible).
 */
 
+// Primero las marcas destacadas y después el resto
+const FEATURED = [13, 4, 5, 6, 7];
 const logos = [
-  "/assets/imgs/marca1.webp",
-  "/assets/imgs/marca2.webp",
-  "/assets/imgs/marca3.webp",
-  "/assets/imgs/marca4.webp",
-  "/assets/imgs/marca5.webp",
-  "/assets/imgs/marca6.webp",
-  "/assets/imgs/marca7.webp",
-  "/assets/imgs/marca8.webp",
-  "/assets/imgs/marca9.webp",
-  "/assets/imgs/marca10.webp",
-  "/assets/imgs/marca11.webp",
-  "/assets/imgs/marca12.webp",
-  "/assets/imgs/marca13.webp",
-  "/assets/imgs/marca14.webp",
-  "/assets/imgs/marca15.webp",
-  "/assets/imgs/marca16.webp",
-  "/assets/imgs/marca17.webp",
-  "/assets/imgs/marca18.webp",
-  "/assets/imgs/marca19.webp",
-  "/assets/imgs/marca20.webp",
-];
+  ...FEATURED,
+  ...Array.from({ length: 20 }, (_, i) => i + 1).filter((n) => !FEATURED.includes(n)),
+].map((n) => `/assets/imgs/marca${n}.webp`);
 
 const BrandsCarousel: React.FC = () => {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -69,27 +53,20 @@ const BrandsCarousel: React.FC = () => {
   }, []);
 
   return (
-    <section className="py-8 bg-gray-100">
-      <div className="max-w-7xl mx-auto px-4">
-        <h2 className="text-2xl font-bold mb-4">Marcas asociadas</h2>
-
-        {/* contenedor con overflow hidden */}
-        <div
-          ref={containerRef}
-          className="flex gap-6 overflow-hidden no-scrollbar"
-          onMouseEnter={() => { pausedRef.current = true; }}
-          onMouseLeave={() => { pausedRef.current = false; }}
-          aria-label="Carrusel de marcas"
-        >
-          {/* renderizamos logos dos veces para efecto loop */}
-          {[...logos, ...logos].map((src, idx) => (
-            <div key={idx} className="flex-shrink-0 w-48 h-20 bg-white rounded flex items-center justify-center shadow">
-              <img src={src} alt={`logo-${idx}`} className="max-h-14 object-contain" />
-            </div>
-          ))}
+    <div
+      ref={containerRef}
+      className="flex gap-3 overflow-hidden no-scrollbar"
+      onMouseEnter={() => { pausedRef.current = true; }}
+      onMouseLeave={() => { pausedRef.current = false; }}
+      aria-label="Carrusel de marcas"
+    >
+      {/* renderizamos logos dos veces para efecto loop */}
+      {[...logos, ...logos].map((src, idx) => (
+        <div key={idx} className="brand-tile">
+          <img src={src} alt={`logo-${idx}`} className="max-h-11 max-w-[80%] object-contain" />
         </div>
-      </div>
-    </section>
+      ))}
+    </div>
   );
 };
 

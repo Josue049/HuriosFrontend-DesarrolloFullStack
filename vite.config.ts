@@ -9,7 +9,6 @@ const SPA_ROUTES = [
   'register',
   'verify-email',
   'reset-password',
-  'new-password',
   'products',
   'about',
   'cart',

@@ -54,7 +54,12 @@ export async function sendVerificationCode(email: string) {
     throw new Error(body.error || body.message || "No se pudo enviar el código");
   }
 
-  return await res.json();
+  // El servidor responde 200 aunque el correo no exista
+  const body = await res.json();
+  if (body.message === "Usuario no encontrado") {
+    throw new Error("No existe una cuenta con ese correo.");
+  }
+  return body;
 }
 
 export async function verifyCode(email: string, code: string) {
@@ -84,7 +89,12 @@ export async function requestPasswordReset(email: string) {
     throw new Error(body.error || body.message || "Error al solicitar recuperación");
   }
 
-  return await res.json();
+  const body = await res.json();
+  if (body.ok === false) {
+    throw new Error(body.message || "No existe una cuenta con ese correo.");
+  }
+  // Incluye "code", que la página muestra para facilitar las demostraciones
+  return body;
 }
 
 export async function verifyResetCode(email: string, code: string) {

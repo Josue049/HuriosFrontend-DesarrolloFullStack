@@ -1,43 +1,29 @@
 @import 'tailwindcss';
+@import './theme.css';
 
+/* ---------- Tema oscuro ---------- */
 :root {
-  --Primary_0: #F3F9FF;
-  --Primary_1: #E3E8F6;
-  --Primary_2: #B2C0E6;
-  --Primary_3: #7F99D6;
-  --Primary_4: #5574B3;
-  --Primary_5: #3B5180;
-  --Primary_6: #223150;
-  --Primary_7: #0C1424;
-}
+  --accent: #0a7cff;
+  --accent-strong: #0057d9;
+  --accent-soft: #5fb0ff;
+  --page: #060b12;
+  --surface: #0e1621;
+  --surface-2: #131e2c;
+  --line: #2a384a;
+  --text: #f2f6fb;
+  --muted: #a9b8ca;
 
-@font-face {
-  font-family: 'Poppins';
-  src: url('./assets/fonts/Poppins-Regular.woff2') format('woff2'),
-    url('./assets/fonts/Poppins-Regular.woff') format('woff');
-}
+  /* Las variables que ya usan las páginas, con la nueva paleta */
+  --Primary_0: #060b12;
+  --Primary_1: #0a121d;
+  --Primary_2: #14283f;
+  --Primary_3: #1769d1;
+  --Primary_4: #0a6ae0;
+  --Primary_5: #0a7cff;
+  --Primary_6: #b9d6f7;
+  --Primary_7: #f2f6fb;
 
-body {
-  font-family: 'Poppins', sans-serif;
-  background-color: var(--Primary_0);
-}
-
-/* Variables de colores (ya tenías algunas) */
-:root {
-  --Primary-0: #F3F9FF;
-  --Primary-1: #E3E8F6;
-  --Primary-2: #B2C0E6;
-  --Primary-3: #7F99D6;
-  --Primary-4: #5574B3;
-  --Primary-5: #3B5180;
-  --Primary-6: #223150;
-  --Primary-7: #0C1424;
-}
-
-/* tipografías */
-@font-face {
-  font-family: 'Poppins';
-  src: url('/assets/fonts/Poppins-Regular.woff2') format('woff2');
+  color-scheme: dark;
 }
 
 /* reset y base */
@@ -48,8 +34,11 @@ body,
 }
 
 body {
-  font-family: 'Poppins', system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
-  background-color: var(--Primary-0);
+  font-family: 'Figtree', system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  background:
+    radial-gradient(ellipse at 15% 35%, #0d1b2d 0, transparent 55%),
+    var(--page);
+  color: var(--text);
   margin: 0;
 }
 

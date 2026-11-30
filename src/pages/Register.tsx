@@ -3,6 +3,7 @@ import { ButtonState } from "../components/ui/ButtonState";
 import { Input } from "../components/ui/Input";
 import { Link, useNavigate } from "react-router-dom";
 import { registerUser } from "../api/auth";
+import Logo from "../components/ui/Logo";
 
 /*
   Register.tsx
@@ -28,37 +29,7 @@ export function Register() {
   const [error, setError] = useState<string | null>(null); // mostrar errores al usuario
 
   // validaciones locales
-  const isEmailValid = (() => {
-    // Lista de dominios válidos conocidos
-    const validDomains = [
-      'gmail', 'yahoo', 'hotmail', 'outlook', 'live', 'msn', 'icloud', 'me',
-      'aol', 'protonmail', 'tutanota', 'zoho', 'yandex', 'mail', 'gmx',
-      // Dominios educativos
-      'upc', 'unmsm', 'pucp', 'ulima', 'usil', 'utp', 'tecsup', 'senati',
-      // Dominios gubernamentales y empresariales peruanos
-      'gob', 'minsa', 'sunat', 'reniec', 'essalud', 'produce', 'minedu',
-      // Dominios corporativos conocidos
-      'empresa', 'company', 'corp', 'business', 'work', 'office'
-    ];
-    
-    // Expresión regular para extraer el dominio
-    const emailPattern = /^[^\s@]+@([^\s@]+)\.([a-z]{2,})$/i;
-    const match = correo.match(emailPattern);
-    
-    if (!match) return false;
-    
-    const domain = match[1].toLowerCase();
-    const extension = match[2].toLowerCase();
-    
-    // Verificar extensión válida
-    const validExtensions = ['com', 'org', 'net', 'edu', 'gov', 'mil', 'co', 'es', 'pe', 'cl', 'ar', 'mx'];
-    const isValidExtension = validExtensions.includes(extension);
-    
-    // Verificar dominio válido
-    const isValidDomain = validDomains.includes(domain);
-    
-    return isValidExtension && isValidDomain;
-  })();
+  const isEmailValid = /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(correo);
   
   const isPasswordMatch = clave.length >= 8 && clave === repetirClave;
   // Validación para números de celular peruanos (inician con 9 y tienen 9 dígitos)
@@ -126,12 +97,7 @@ export function Register() {
           {/* Header con logo */}
           <div className="text-center mb-6">
             <div className="mb-4">
-              <img 
-                src="/assets/imgs/logo.webp" 
-                className="h-16 w-auto mx-auto drop-shadow-lg" 
-                alt="Hurios Rally Logo" 
-                title="Logo Hurios Rally"
-              />
+              <Logo className="h-12 mx-auto" />
             </div>
             <h1 className="text-2xl font-bold text-[var(--Primary_7)] mb-2">
               Crear cuenta nueva
@@ -164,13 +130,8 @@ export function Register() {
                 {correo.length > 0 && (
                   <div className="mt-1 text-xs">
                     <p className={`${isEmailValid ? 'text-green-600' : 'text-red-500'}`}>
-                      Válido (gmail, yahoo, hotmail, outlook, etc.) {isEmailValid ? "OK" : "X"}
+                      {isEmailValid ? "Correo válido" : "Ingresa un correo válido (ejemplo@dominio.com)"}
                     </p>
-                    {!isEmailValid && correo.includes('@') && correo.includes('.') && (
-                      <p className="text-amber-600 text-xs mt-1">
-                        Usa proveedores conocidos: gmail.com, yahoo.com, hotmail.com, outlook.com
-                      </p>
-                    )}
                   </div>
                 )}
               </div>

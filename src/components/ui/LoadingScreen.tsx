@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import Logo from './Logo';
 
 interface LoadingScreenProps {
   onLoadingComplete: () => void;
@@ -32,7 +33,7 @@ export function LoadingScreen({ onLoadingComplete }: LoadingScreenProps) {
 
   return (
     <div
-      className={`fixed inset-0 z-[9999] bg-gradient-to-br from-[var(--Primary_5)] to-[var(--Primary_4)] flex items-center justify-center transition-opacity duration-500 ${
+      className={`fixed inset-0 z-[9999] bg-gradient-to-br from-[var(--Primary_0)] to-[var(--Primary_2)] flex items-center justify-center transition-opacity duration-500 ${
         stage === 'fadeout' ? 'opacity-0' : 'opacity-100'
       }`}
     >
@@ -53,16 +54,8 @@ export function LoadingScreen({ onLoadingComplete }: LoadingScreenProps) {
           <div className="animate-fadeIn">
             {/* Logo */}
             <div className="mb-4 flex justify-center">
-              <img
-                src="/assets/imgs/logo.webp"
-                alt="Hurios Rally Logo"
-                className="h-32 w-auto"
-              />
+              <Logo className="h-14 sm:h-20 px-4" />
             </div>
-            {/* Nombre de la marca */}
-            <h1 className="text-4xl font-bold text-white tracking-wider">
-              Hurios Rally
-            </h1>
             <p className="text-white/80 mt-2 text-lg">Repuestos de Rally</p>
           </div>
         )}

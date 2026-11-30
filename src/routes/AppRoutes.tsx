@@ -1,12 +1,11 @@
 // src/routes/AppRoutes.tsx
 import React, { useEffect } from "react";
-import { BrowserRouter as Router, Routes, Route, useNavigate } from "react-router-dom";
+import { BrowserRouter as Router, Routes, Route, useNavigate, useLocation } from "react-router-dom";
 import Home from "../pages/Home";
 import { Login } from "../pages/Login";
 import { Register } from "../pages/Register";
 import { VerifyEmail } from "../pages/VerifyEmail";
 import { ResetPassword } from "../pages/ResetPassword";
-import { NewPassword } from "../pages/NewPassword";
 import Products from "../pages/Products";
 import { About } from "../pages/About";
 import { Cart } from "../pages/Cart";
@@ -24,9 +23,17 @@ import { Category } from "../pages/Category";
 import { MyOrders } from "../pages/MyOrders";
 import RealtimeNotifier from "../components/realtime/RealtimeNotifier";
 import WhatsAppButton from "../components/whatsapp/WhatsAppButton";
+import AdminRoute from "../components/routing/AdminRoute";
+import ServerWakeNotice from "../components/ui/ServerWakeNotice";
+import NotFound from "../pages/NotFound";
 
 function GlobalNavigationListener() {
   const navigate = useNavigate();
+  const { pathname } = useLocation();
+
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [pathname]);
 
   useEffect(() => {
     const handleNavigate = (event: Event) => {
@@ -58,7 +65,6 @@ const AppRoutes: React.FC<AppRoutesProps> = ({ showFloatingWidgets = true }) => 
         <Route path="/register" element={<Register />} />
         <Route path="/verify-email" element={<VerifyEmail />} />
         <Route path="/reset-password" element={<ResetPassword />} />
-        <Route path="/new-password" element={<NewPassword />} />
         <Route path="/products" element={<Products />} />
         <Route path="/category/:categoryId" element={<Category />} />
         <Route path="/about" element={<About />} />
@@ -71,24 +77,17 @@ const AppRoutes: React.FC<AppRoutesProps> = ({ showFloatingWidgets = true }) => 
         <Route path="/profile" element={<Profile />} />
         <Route path="/user-profile" element={<UserProfile />} />
         <Route path="/my-orders" element={<MyOrders />} />
-        <Route path="/admin-profile" element={<AdminProfile />} />
-        <Route path="/inventario" element={<Inventory />} />
-        <Route path="/boletas-facturas" element={<BoletasFacturas />} />
+        <Route path="/admin-profile" element={<AdminRoute><AdminProfile /></AdminRoute>} />
+        <Route path="/inventario" element={<AdminRoute><Inventory /></AdminRoute>} />
+        <Route path="/boletas-facturas" element={<AdminRoute><BoletasFacturas /></AdminRoute>} />
 
-        {/* catch-all: muestra la location en la UI si no hubo match */}
-        <Route
-          path="*"
-          element={
-            <div style={{ padding: 24 }}>
-              <h2>Ruta no encontrada</h2>
-              <p>La ruta solicitada no coincide con ninguna ruta definida.</p>
-            </div>
-          }
-        />
+        <Route path="*" element={<NotFound />} />
       </Routes>
 
       {/* CartSidebar global - se muestra en toda la aplicación */}
       <CartSidebar />
+
+      <ServerWakeNotice />
 
       {/* Notificador WebSocket en tiempo real (dentro de Router para navegación SPA sin recarga) y WhatsApp */}
       {showFloatingWidgets && (

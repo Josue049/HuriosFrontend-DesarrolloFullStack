@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { API_BASE_URL } from "../../config/api";
-import { getRole } from "../../utils/token";
+import { getRole, getToken } from "../../utils/token";
+import { parseServerDate } from "../../utils/dates";
 
 export interface RealtimeEventPayload {
   id?: string;
   type: string;
   message?: string;
-  data?: Record<string, any>;
+  data?: Record<string, unknown>;
+  productId?: number;
+  productName?: string;
   activeClients?: number;
   timestamp?: string;
 }
@@ -44,7 +47,8 @@ function notifyStoreListeners() {
  * Envía un evento en tiempo real desde el cliente (ej. campaña promocional del Administrador)
  * hacia todos los usuarios conectados a través del servidor WebSocket.
  */
-export function sendRealtimeBroadcast(payload: Record<string, any>): boolean {
+// eslint-disable-next-line react-refresh/only-export-components
+export function sendRealtimeBroadcast(payload: Record<string, unknown>): boolean {
   if (activeSocketInstance && activeSocketInstance.readyState === WebSocket.OPEN) {
     activeSocketInstance.send(JSON.stringify(payload));
     return true;
@@ -72,13 +76,13 @@ function formatNotificationForRole(
   isAdmin: boolean
 ): FormattedNotification {
   const data = evt.data || {};
-  const productId = data.productId ?? (evt as any).productId;
-  const productName = data.productName ?? (evt as any).productName;
+  const productId = data.productId ?? evt.productId;
+  const productName = data.productName ?? evt.productName;
 
   switch (evt.type) {
     case "NEW_SALE": {
       if (isAdmin) {
-        const orderLabel = data.orderId ? `#${data.orderId}` : "reciente";
+        const orderLabel = data.saleId ? `#${data.saleId}` : "reciente";
         const amountLabel =
           data.total !== undefined ? ` por S/ ${Number(data.total).toFixed(2)}` : "";
         return {
@@ -99,8 +103,30 @@ function formatNotificationForRole(
       };
     }
 
-    case "STOCK_UPDATED":
     case "PRODUCT_UPDATED": {
+      const name = productName ? `"${productName}"` : "Un repuesto";
+      return {
+        title: isAdmin ? "Producto actualizado" : "Repuesto actualizado",
+        description: `${name} actualizó su información en el catálogo.`,
+        actionHref: productId
+          ? `/products?highlight=${encodeURIComponent(String(productId))}`
+          : "/products",
+        actionLabel: productId ? "Ver repuesto" : "Ver catálogo",
+        category: "product",
+      };
+    }
+
+    case "PRODUCT_DELETED": {
+      return {
+        title: "Repuesto retirado",
+        description: evt.message || "Un repuesto se retiró del catálogo.",
+        actionHref: "/products",
+        actionLabel: "Ver catálogo",
+        category: "product",
+      };
+    }
+
+    case "STOCK_UPDATED": {
       if (isAdmin) {
         return {
           title: "Movimiento de inventario",
@@ -316,15 +342,15 @@ export function NavbarNotificationBell() {
               })`
             : "Sincronizando canal de notificaciones"
         }
-        className="relative inline-flex items-center justify-center h-10 w-10 rounded-full bg-white text-[#27557a] hover:scale-105 transition flex-shrink-0 cursor-pointer"
+        className="icon-button relative"
       >
-        <svg className="w-5 h-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+        <svg className="w-6 h-6" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
           <path d="M12 22c1.1 0 2-.9 2-2h-4c0 1.1.9 2 2 2zm6-6v-5c0-3.07-1.63-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.64 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z" />
         </svg>
 
         {/* Indicador discreto de conexión activa */}
         <span
-          className={`absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full border-2 border-[#27557a] ${
+          className={`absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full ${
             store.connected ? "bg-emerald-500" : "bg-amber-400"
           }`}
         />
@@ -399,7 +425,7 @@ export function NavbarNotificationBell() {
                         </p>
                         {item.timestamp && (
                           <span className="text-[10px] text-gray-400 shrink-0">
-                            {new Date(item.timestamp).toLocaleTimeString("es-PE", {
+                            {parseServerDate(item.timestamp).toLocaleTimeString("es-PE", {
                               hour: "2-digit",
                               minute: "2-digit",
                             })}
@@ -447,6 +473,16 @@ export default function RealtimeNotifier() {
   useEffect(() => {
     let unmounted = false;
 
+    // Las notificaciones pertenecen a la sesión: se borran al cerrarla
+    const handleAuthChange = () => {
+      if (getToken()) return;
+      store.history = [];
+      store.unreadCount = 0;
+      setToast(null);
+      notifyStoreListeners();
+    };
+    window.addEventListener("hurios-auth-change", handleAuthChange);
+
     const connect = () => {
       if (unmounted) return;
       try {
@@ -478,10 +514,16 @@ export default function RealtimeNotifier() {
               notifyStoreListeners();
             }
 
-            if (payload.type && payload.type !== "CONNECTION_READY" && payload.type !== "PONG") {
+            // Los eventos emitidos desde un cliente llegan anidados en data.data
+            if (payload.data?.data && typeof payload.data.data === "object") {
+              payload.data = { ...payload.data, ...(payload.data.data as Record<string, unknown>) };
+            }
+
+            if (payload.type && payload.type !== "CONNECTED" && payload.type !== "PONG") {
               const enriched: RealtimeEventPayload = {
                 ...payload,
                 id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                // La hora del servidor llega sin zona; la propia ya la incluye
                 timestamp: payload.timestamp || new Date().toISOString(),
               };
 
@@ -539,6 +581,7 @@ export default function RealtimeNotifier() {
     connect();
 
     return () => {
+      window.removeEventListener("hurios-auth-change", handleAuthChange);
       unmounted = true;
       if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
       if (pingIntervalRef.current) window.clearInterval(pingIntervalRef.current);

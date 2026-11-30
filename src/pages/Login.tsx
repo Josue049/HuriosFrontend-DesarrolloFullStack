@@ -1,9 +1,8 @@
 import { Input } from "../components/ui/Input";
-import { ButtonState } from "../components/ui/ButtonState";
 import { useEffect, useState } from "react";
 import { loginUser } from "../api/auth";
 import { clearToken, consumeAuthMessage, saveRole, saveToken } from "../utils/token";
-import { useNavigate, Link } from "react-router-dom";
+import { useNavigate, useLocation, Link } from "react-router-dom";
 import Navbar from "../components/layout/Navbar";
 import ButtonShowPsd from "../components/ui/ButtonShowPwd";
 
@@ -13,14 +12,15 @@ export function Login() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const navigate = useNavigate();
+  const location = useLocation();
   const [verContra, setVerContra] = useState(false);
 
   useEffect(() => {
-    const authMessage = consumeAuthMessage();
+    const authMessage = consumeAuthMessage() || location.state?.message;
     if (authMessage) {
       setError(authMessage);
     }
-  }, []);
+  }, [location.state]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -31,10 +31,14 @@ export function Login() {
       clearToken();
       saveToken(res.token);
       saveRole(res.role);
+      const from: unknown = location.state?.from;
+      // Solo rutas internas
+      const returnTo = typeof from === "string" && /^\/(?!\/)/.test(from) ? from : null;
       if (res.role === "ADMINISTRADOR") {
-        navigate("/admin-profile");
+        const adminRoutes = ["/admin-profile", "/inventario", "/boletas-facturas"];
+        navigate(returnTo && adminRoutes.includes(returnTo) ? returnTo : "/admin-profile");
       } else {
-        navigate("/");
+        navigate(returnTo || "/");
       }
     } catch (err: unknown) {
       if (err instanceof Error) {
@@ -54,27 +58,14 @@ export function Login() {
   return (
     <>
       <Navbar />
-      <main className="min-h-screen bg-gradient-to-br from-[var(--Primary_0)] via-[var(--Primary_1)] to-[var(--Primary_2)] flex flex-col justify-center items-center relative overflow-hidden">
-        <div className="absolute inset-0 overflow-hidden">
-          <div className="absolute -top-40 -left-40 w-80 h-80 bg-[var(--Primary_3)] rounded-full opacity-20 blur-3xl"></div>
-          <div className="absolute -bottom-40 -right-40 w-96 h-96 bg-[var(--Primary_4)] rounded-full opacity-15 blur-3xl"></div>
-          <div className="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 w-64 h-64 bg-[var(--Primary_2)] rounded-full opacity-10 blur-2xl"></div>
-        </div>
-
-        <div className="relative z-10 w-full max-w-md mx-8 sm:mx-6 md:mx-4">
-          <div className="bg-white/90 backdrop-blur-sm shadow-2xl border border-white/20 rounded-2xl p-6 sm:p-8 md:p-10">
+      <main className="login-page">
+        <div className="relative z-10 w-full max-w-md px-4">
+          <div className="login-card">
             <div className="text-center mb-8">
-              <div className="mb-6">
-                <img
-                  src="/assets/imgs/logo.webp"
-                  className="h-20 w-auto mx-auto drop-shadow-lg"
-                  alt="Hurios Rally Logo"
-                />
-              </div>
               <h1 className="text-2xl font-bold text-[var(--Primary_7)] mb-2">
                 Bienvenido de vuelta
               </h1>
-              <p className="text-[var(--Primary_5)] text-sm">
+              <p className="text-gray-600 text-sm">
                 Inicia sesión en tu cuenta
               </p>
             </div>
@@ -110,43 +101,43 @@ export function Login() {
                 {error && (
                   <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg text-sm">
                     {error}
+                    {error.includes("no está verificado") && (
+                      <Link
+                        to={`/verify-email?email=${encodeURIComponent(correo)}`}
+                        className="block mt-2 font-semibold underline"
+                      >
+                        Verificar mi cuenta
+                      </Link>
+                    )}
                   </div>
                 )}
 
                 <div className="space-y-4">
-                  <ButtonState
-                    initialText="Iniciar sesión"
-                    successText="¡Ingreso exitoso!"
-                    loadingText="Verificando..."
+                  <button
+                    type="submit"
                     disabled={!isFormValid || isSubmitting}
-                    clicked={isSubmitting}
-                  />
-
-                  <Link
-                    to="/register"
-                    className="block w-full text-center bg-orange-500 text-white py-3 rounded-lg cursor-pointer hover:bg-orange-600 transition-all duration-300 font-semibold shadow-md"
+                    className="btn-primary w-full py-3 disabled:opacity-70 disabled:cursor-default"
                   >
-                    Crear cuenta nueva
-                  </Link>
+                    {isSubmitting ? "Verificando..." : "Iniciar sesión"}
+                  </button>
+
                 </div>
 
-                <div className="text-center">
-                  <Link
-                    to="/reset-password"
-                    className="text-[var(--Primary_5)] hover:text-[var(--Primary_6)] text-sm font-medium transition-colors duration-200 hover:underline"
-                  >
+                <div className="flex flex-col items-center gap-3 text-sm">
+                  <Link to="/reset-password" className="text-[var(--accent-soft)] hover:underline">
                     ¿Olvidaste tu contraseña?
                   </Link>
+                  <p className="text-gray-600">
+                    ¿No tienes cuenta?{" "}
+                    <Link to="/register" className="font-semibold text-[var(--accent-soft)] hover:underline">
+                      Crear cuenta
+                    </Link>
+                  </p>
                 </div>
               </div>
             </form>
           </div>
 
-          <div className="text-center mt-8">
-            <p className="text-[var(--Primary_5)] text-sm">
-              Repuestos y accesorios de calidad
-            </p>
-          </div>
         </div>
       </main>
     </>

@@ -127,7 +127,7 @@ export function UserProfile() {
                 {/* Avatar con subida de imagen */}
                 <ProfileAvatar
                   imageUrl={profile?.profileImage}
-                  onImageUpdate={async (_newImageUrl) => {
+                  onImageUpdate={async () => {
                     // La imagen ya fue guardada en el backend por uploadProfileImage
                     // Solo recargamos el perfil para reflejar el cambio
                     await loadProfile();

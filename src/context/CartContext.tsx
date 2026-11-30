@@ -1,5 +1,5 @@
 // src/context/CartContext.tsx
-import React, { createContext, useContext, useReducer, type ReactNode, useEffect, useRef } from 'react';
+import React, { createContext, useContext, useReducer, type ReactNode, useEffect, useRef, useCallback } from 'react';
 import { type Product } from '../components/product/ShopCard';
 import { getToken } from '../utils/token';
 import { fetchCartApi, mergeCartApi, updateCartApi, clearCartApi } from '../api/cart';
@@ -29,6 +29,7 @@ interface CartContextType extends CartState {
   updateQuantity: (productId: number, quantity: number) => void;
   toggleCart: () => void;
   clearCart: () => void;
+  replaceItems: (items: CartItem[]) => void;
 }
 
 const CartContext = createContext<CartContextType | undefined>(undefined);
@@ -52,7 +53,7 @@ const cartReducer = (state: CartState, action: CartAction): CartState => {
         }
         newItems = state.items.map(item =>
           item.id === action.payload.id
-            ? { ...item, quantity: newQuantity }
+            ? { ...item, ...action.payload, quantity: newQuantity }
             : item
         );
       } else {
@@ -166,6 +167,13 @@ export const CartProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const [state, dispatch] = useReducer(cartReducer, initialState);
   const isRemoteUpdateRef = useRef(false);
   const lastSyncedTokenRef = useRef<string | null>(null);
+  // Cambia al vaciar el carrito, para descartar sincronizaciones que ya estaban en curso
+  const generationRef = useRef(0);
+  const itemsRef = useRef(state.items);
+
+  useEffect(() => {
+    itemsRef.current = state.items;
+  }, [state.items]);
 
   // Sincronizar o fusionar con MongoDB cuando hay sesión activa en esta pestaña
   useEffect(() => {
@@ -175,10 +183,19 @@ export const CartProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         return;
       }
       lastSyncedTokenRef.current = token;
+      const generation = generationRef.current;
 
       const remoteItems = state.items.length > 0
         ? await mergeCartApi(state.items)
         : await fetchCartApi();
+
+      if (generation !== generationRef.current) {
+        // El carrito se vació mientras tanto: el servidor debe reflejar el estado actual
+        if (getToken() === token) {
+          void updateCartApi(itemsRef.current);
+        }
+        return;
+      }
 
       if (remoteItems !== null) {
         isRemoteUpdateRef.current = true;
@@ -194,6 +211,7 @@ export const CartProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         syncInitialCartWithMongo();
       } else if (!currentToken && lastSyncedTokenRef.current !== null) {
         lastSyncedTokenRef.current = null;
+        generationRef.current += 1;
         isRemoteUpdateRef.current = true;
         dispatch({ type: 'CLEAR_CART' });
       }
@@ -222,6 +240,8 @@ export const CartProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     if (token && lastSyncedTokenRef.current === token) {
       updateCartApi(state.items);
     }
+    // Solo los cambios de productos se sincronizan; abrir el panel lateral no
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.items]);
 
   const addToCart = (product: Product) => {
@@ -240,12 +260,18 @@ export const CartProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     dispatch({ type: 'TOGGLE_CART' });
   };
 
-  const clearCart = () => {
+  const clearCart = useCallback(() => {
+    generationRef.current += 1;
+    itemsRef.current = [];
     dispatch({ type: 'CLEAR_CART' });
     if (getToken()) {
       clearCartApi();
     }
-  };
+  }, []);
+
+  const replaceItems = useCallback((items: CartItem[]) => {
+    dispatch({ type: 'SET_CART', payload: items });
+  }, []);
 
   const value: CartContextType = {
     ...state,
@@ -254,6 +280,7 @@ export const CartProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     updateQuantity,
     toggleCart,
     clearCart,
+    replaceItems,
   };
 
   return (
@@ -263,6 +290,7 @@ export const CartProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   );
 };
 
+// eslint-disable-next-line react-refresh/only-export-components
 export const useCart = (): CartContextType => {
   const context = useContext(CartContext);
   if (!context) {
