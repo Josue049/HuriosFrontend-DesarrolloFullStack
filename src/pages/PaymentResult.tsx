@@ -2,9 +2,10 @@ import React, { useEffect, useState, useRef } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import Navbar from "../components/layout/Navbar";
 import Footer from "../components/layout/Footer";
-import { useCart } from "../context/CartContext";
+import { useCart, type CartItem } from "../context/CartContext";
 import { verifyMercadoPagoPayment, type PaymentVerificationResponse } from "../api/payments";
-import { generateBoletaPDF, generateFacturaPDF } from "../utils/pdfGenerator";
+import { downloadReceipt } from "../utils/receipt";
+import { getErrorMessage } from "../utils/errors";
 
 export const PaymentResult: React.FC = () => {
     const navigate = useNavigate();
@@ -15,6 +16,7 @@ export const PaymentResult: React.FC = () => {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [verification, setVerification] = useState<PaymentVerificationResponse | null>(null);
+    const [receiptFailed, setReceiptFailed] = useState(false);
     const hasVerifiedRef = useRef(false);
 
     const isSuccessRoute = location.pathname.includes("/pago/exito");
@@ -27,6 +29,7 @@ export const PaymentResult: React.FC = () => {
         const runVerification = async () => {
             try {
                 const params = new URLSearchParams(searchParams);
+                // Laboratorio: sin estado en la URL se deduce de la ruta para facilitar las demostraciones
                 if (!params.get("status") && !params.get("collection_status")) {
                     params.set("status", isSuccessRoute ? "approved" : isPendingRoute ? "pending" : "rejected");
                 }
@@ -46,58 +49,37 @@ export const PaymentResult: React.FC = () => {
 
                     if (snapshot && Array.isArray(snapshot.items) && snapshot.checkoutData) {
                         const checkoutData = snapshot.checkoutData;
-                        const currentDate = new Date().toLocaleDateString("es-PE");
-                        const deliveryMethodLabel =
-                            checkoutData.deliveryMethod === "pickup" ? "Recojo en tienda" : "Entrega a domicilio";
-                        const finalTotal = Number(snapshot.finalTotal || result.total || 0);
-                        const totalPrice = Number(snapshot.totalPrice || finalTotal);
-                        const baseImponible = finalTotal / 1.18;
-                        const igvCalculado = finalTotal - baseImponible;
-
-                        const pdfItems = snapshot.items.map((item: any) => ({
-                            name: item.name,
-                            quantity: item.quantity,
-                            unitPrice: item.price,
-                            total: item.price * item.quantity,
-                        }));
-
-                        if (checkoutData.documentType === "dni") {
-                            await generateBoletaPDF({
-                                boletaNumber: `B001-${result.saleId || "00001"}`,
-                                date: currentDate,
-                                clientName: checkoutData.fullName,
-                                clientDNI: checkoutData.dni,
-                                items: pdfItems,
-                                subtotal: totalPrice,
-                                igv: igvCalculado,
-                                total: finalTotal,
+                        const total = Number(snapshot.finalTotal || result.total || 0);
+                        try {
+                            await downloadReceipt({
+                                orderId: result.saleId,
+                                date: new Date().toLocaleDateString("es-PE"),
+                                documentType: checkoutData.documentType,
+                                fullName: checkoutData.fullName,
+                                dni: checkoutData.dni,
+                                companyName: checkoutData.companyName,
+                                ruc: checkoutData.ruc,
+                                companyAddress: checkoutData.companyAddress,
+                                items: snapshot.items.map((item: CartItem) => ({
+                                    name: item.name,
+                                    quantity: item.quantity,
+                                    unitPrice: item.price,
+                                    total: item.price * item.quantity,
+                                })),
+                                shippingCost: Number(snapshot.shippingCost || 0),
+                                total,
                                 paymentMethod: "MercadoPago",
-                                deliveryMethod: deliveryMethodLabel,
+                                deliveryMethod: checkoutData.deliveryMethod,
                             });
-                        } else {
-                            await generateFacturaPDF({
-                                facturaNumber: `F001-${result.saleId || "00001"}`,
-                                date: currentDate,
-                                clientName: checkoutData.companyName,
-                                clientRUC: checkoutData.ruc,
-                                clientAddress: checkoutData.companyAddress,
-                                items: pdfItems,
-                                subtotal: totalPrice,
-                                anticipos: 0,
-                                descuentos: 0,
-                                valorVenta: baseImponible,
-                                isc: 0,
-                                igv: igvCalculado,
-                                total: finalTotal,
-                                paymentMethod: "MercadoPago",
-                                deliveryMethod: deliveryMethodLabel,
-                            });
+                            sessionStorage.removeItem("lastCheckoutSnapshot");
+                        } catch (receiptError) {
+                            console.error("Error generating receipt:", receiptError);
+                            setReceiptFailed(true);
                         }
-                        sessionStorage.removeItem("lastCheckoutSnapshot");
                     }
                 }
-            } catch (err: any) {
-                setError(err.message || "No se pudo verificar el estado del pago.");
+            } catch (err: unknown) {
+                setError(getErrorMessage(err, "No se pudo verificar el estado del pago."));
             } finally {
                 setLoading(false);
             }
@@ -155,6 +137,11 @@ export const PaymentResult: React.FC = () => {
                             </div>
                             <h2 className="text-3xl font-bold text-gray-900 mb-2">¡Pago Aprobado!</h2>
                             <p className="text-gray-600 mb-4">{verification?.message}</p>
+                            {receiptFailed && (
+                                <p className="text-sm text-amber-700 mb-4">
+                                    No se pudo generar el PDF. Tu pago sí quedó registrado; revisa Mis pedidos.
+                                </p>
+                            )}
 
                             <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 mb-6 text-left space-y-2 text-sm">
                                 <div className="flex justify-between">
@@ -203,7 +190,9 @@ export const PaymentResult: React.FC = () => {
                             </div>
                             <h2 className="text-2xl font-bold text-gray-900 mb-2">Pago no completado</h2>
                             <p className="text-gray-600 mb-6">
-                                {verification?.message || "El pago fue rechazado o cancelado en MercadoPago. No se realizó ningún cargo ni descuento de stock."}
+                                {verification?.status === "RECHAZADO"
+                                    ? verification.message
+                                    : "El pago no se completó en MercadoPago. Si ves un cargo, revisa Mis pedidos."}
                             </p>
                             <div className="flex flex-col sm:flex-row gap-3">
                                 <button

@@ -4,12 +4,17 @@ import Footer from "../components/layout/Footer";
 import Navbar from "../components/layout/Navbar";
 import { useCart } from "../context/CartContext";
 import { getToken, handleUnauthorizedResponse } from "../utils/token";
-import { generateBoletaPDF, generateFacturaPDF } from "../utils/pdfGenerator";
+import { downloadReceipt } from "../utils/receipt";
+import { getShippingCost } from "../utils/shipping";
+import { reconcileCart } from "../utils/cartSync";
+import { getAllProducts } from "../api/products";
+import type { CartItem } from "../context/CartContext";
 import { useRoleProtection } from "../hooks/useRoleProtection";
 import ButtonShowPsd from "../components/ui/ButtonShowPwd";
 import { Input } from "../components/ui/Input";
 import { API_BASE_URL } from "../config/api";
 import { createMercadoPagoCheckout } from "../api/payments";
+import { getErrorMessage } from "../utils/errors";
 
 type PaymentMethod = "card" | "yape" | "mercadopago";
 
@@ -31,10 +36,27 @@ const API_BASE = API_BASE_URL;
 const COMPANY_YAPE_NUMBER = "987654321";
 const COMPANY_YAPE_NAME = "Hurios Rally E.I.R.L.";
 
+// Con credenciales reales, definir VITE_MP_MODE=production
+const USE_MP_SANDBOX = import.meta.env.VITE_MP_MODE !== "production";
+
+interface CompletedOrder {
+    items: CartItem[];
+    totalPrice: number;
+    shippingCost: number;
+    finalTotal: number;
+}
+
 export function Payment() {
     useRoleProtection("payment");
     const navigate = useNavigate();
-    const { items, totalPrice, clearCart } = useCart();
+    const { items, totalPrice, clearCart, replaceItems } = useCart();
+    // Evita envíos repetidos antes de que React actualice el estado del botón
+    const processingRef = useRef(false);
+    const completedRef = useRef(false);
+    const itemsRef = useRef(items);
+    const [completedOrder, setCompletedOrder] = useState<CompletedOrder | null>(null);
+    const [receiptFailed, setReceiptFailed] = useState(false);
+    const [cartNotice, setCartNotice] = useState<string[]>([]);
     const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("card");
     const [isProcessing, setIsProcessing] = useState(false);
     const [processingError, setProcessingError] = useState("");
@@ -81,14 +103,43 @@ export function Payment() {
             return;
         }
 
+        if (completedRef.current) return;
+
         const checkoutData = sessionStorage.getItem("checkoutData");
         if (!checkoutData || items.length === 0) {
             navigate("/cart");
         }
     }, [navigate, items]);
 
-    const shippingCost = totalPrice >= 200 ? 0 : 10;
+    useEffect(() => {
+        itemsRef.current = items;
+    }, [items]);
+
+    /** Actualiza precios y stock. Devuelve los cambios detectados. */
+    const refreshCart = React.useCallback(async (): Promise<string[]> => {
+        const products = await getAllProducts();
+        if (products.length === 0) {
+            throw new Error("No se pudo comprobar el stock. Intenta nuevamente.");
+        }
+        if (completedRef.current) return [];
+        const result = reconcileCart(itemsRef.current, products);
+        if (result.changes.length > 0) {
+            itemsRef.current = result.items;
+            replaceItems(result.items);
+            setCartNotice(result.changes);
+        }
+        return result.changes;
+    }, [replaceItems]);
+
+    useEffect(() => {
+        refreshCart().catch(() => {});
+    }, [refreshCart]);
+
+    const shippingCost = getShippingCost(totalPrice, checkoutInfo?.deliveryMethod);
     const finalTotal = totalPrice + shippingCost;
+
+    // Tras pagar, el carrito ya está vacío: el resumen muestra la compra realizada
+    const summary: CompletedOrder = completedOrder ?? { items, totalPrice, shippingCost, finalTotal };
 
     const sanitizeNumber = (s: string) => s.replace(/\s+/g, "");
 
@@ -223,13 +274,39 @@ export function Payment() {
 
     const handleSubmitPayment = async (e: React.FormEvent) => {
         e.preventDefault();
+        if (processingRef.current || completedRef.current) return;
         setProcessingError("");
+
+        if (paymentMethod !== "mercadopago") {
+            const isValid = paymentMethod === "card" ? validateCardPayment() : validateYapePayment();
+            if (!isValid) return;
+        }
+
+        processingRef.current = true;
+        setIsProcessing(true);
+
+        const fail = (message: string) => {
+            setProcessingError(message);
+            setIsProcessing(false);
+            processingRef.current = false;
+        };
+
+        // Los precios y el stock deben estar vigentes antes de cobrar
+        try {
+            const changes = await refreshCart();
+            if (changes.length > 0) {
+                fail("Tu carrito cambió. Revisa el resumen y vuelve a confirmar el pago.");
+                return;
+            }
+        } catch {
+            fail("No se pudo comprobar precios y stock. No se realizó ningún cobro; intenta nuevamente.");
+            return;
+        }
 
         const checkoutData = JSON.parse(sessionStorage.getItem("checkoutData") || "{}");
 
         // Opción 3: Redirección externa a MercadoPago Checkout Pro
         if (paymentMethod === "mercadopago") {
-            setIsProcessing(true);
             try {
                 const paymentPayload = {
                     checkoutInfo: checkoutData,
@@ -260,25 +337,22 @@ export function Payment() {
                     })
                 );
 
-                const redirectUrl = pref.sandboxInitPoint || pref.initPoint;
+                const redirectUrl = USE_MP_SANDBOX
+                    ? pref.sandboxInitPoint || pref.initPoint
+                    : pref.initPoint;
                 if (!redirectUrl) {
                     throw new Error("No se recibió la URL de pago de MercadoPago");
                 }
                 window.location.href = redirectUrl;
                 return;
-            } catch (error: any) {
-                setProcessingError(error.message || "Error al conectar con MercadoPago.");
-                setIsProcessing(false);
+            } catch (error: unknown) {
+                fail(getErrorMessage(error, "Error al conectar con MercadoPago."));
                 return;
             }
         }
 
         // Opción 1 y 2: Pago integrado con Tarjeta o Yape (guarda en PostgreSQL + MongoDB payment_transactions)
-        const isValid = paymentMethod === "card" ? validateCardPayment() : validateYapePayment();
-        if (!isValid) return;
-
-        setIsProcessing(true);
-
+        let result: { orderId: number };
         try {
             const token = getToken();
             if (!token) {
@@ -327,67 +401,53 @@ export function Payment() {
                 throw new Error(errorData.error || errorData.message || "Error al procesar el pago");
             }
 
-            const result = await res.json();
-
-            const documentType = checkoutData.documentType;
-            const currentDate = new Date().toLocaleDateString("es-PE");
-            const paymentMethodLabel = paymentMethod === "card" ? "Tarjeta" : "Yape";
-            const deliveryMethodLabel =
-                checkoutData.deliveryMethod === "pickup" ? "Recojo en tienda" : "Entrega a domicilio";
-
-            const pdfItems = items.map((item) => ({
-                name: item.name,
-                quantity: item.quantity,
-                unitPrice: item.price,
-                total: item.price * item.quantity,
-            }));
-
-            const baseImponible = finalTotal / 1.18;
-            const igvCalculado = finalTotal - baseImponible;
-
-            if (documentType === "dni") {
-                await generateBoletaPDF({
-                    boletaNumber: `B001-${result.orderId || "00001"}`,
-                    date: currentDate,
-                    clientName: checkoutData.fullName,
-                    clientDNI: checkoutData.dni,
-                    items: pdfItems,
-                    subtotal: totalPrice,
-                    igv: igvCalculado,
-                    total: finalTotal,
-                    paymentMethod: paymentMethodLabel,
-                    deliveryMethod: deliveryMethodLabel,
-                });
-            } else {
-                await generateFacturaPDF({
-                    facturaNumber: `F001-${result.orderId || "00001"}`,
-                    date: currentDate,
-                    clientName: checkoutData.companyName,
-                    clientRUC: checkoutData.ruc,
-                    clientAddress: checkoutData.companyAddress,
-                    items: pdfItems,
-                    subtotal: totalPrice,
-                    anticipos: 0,
-                    descuentos: 0,
-                    valorVenta: baseImponible,
-                    isc: 0,
-                    igv: igvCalculado,
-                    total: finalTotal,
-                    paymentMethod: paymentMethodLabel,
-                    deliveryMethod: deliveryMethodLabel,
-                });
-            }
-
-            setOrderId(result.orderId);
-            setIsProcessing(false);
-            setTimeout(() => {
-                setShowThankYouModal(true);
-            }, 200);
-        } catch (error: any) {
+            result = await res.json();
+        } catch (error: unknown) {
             console.error("Error processing payment:", error);
-            setProcessingError(error.message || "Error al procesar el pago. Por favor intenta nuevamente.");
-            setIsProcessing(false);
+            // Un fallo de red no dice si el servidor llegó a registrar el pago
+            fail(
+                error instanceof TypeError
+                    ? "No pudimos confirmar si el pago se registró. Revisa Mis pedidos antes de volver a intentarlo."
+                    : getErrorMessage(error, "Error al procesar el pago. Por favor intenta nuevamente.")
+            );
+            return;
         }
+
+        // El pago ya está hecho: lo que falle a partir de aquí no debe permitir cobrar otra vez
+        completedRef.current = true;
+        setCompletedOrder({ items, totalPrice, shippingCost, finalTotal });
+        setOrderId(String(result.orderId));
+        clearCart();
+        sessionStorage.removeItem("checkoutData");
+
+        try {
+            await downloadReceipt({
+                orderId: result.orderId,
+                date: new Date().toLocaleDateString("es-PE"),
+                documentType: checkoutData.documentType,
+                fullName: checkoutData.fullName,
+                dni: checkoutData.dni,
+                companyName: checkoutData.companyName,
+                ruc: checkoutData.ruc,
+                companyAddress: checkoutData.companyAddress,
+                items: items.map((item) => ({
+                    name: item.name,
+                    quantity: item.quantity,
+                    unitPrice: item.price,
+                    total: item.price * item.quantity,
+                })),
+                shippingCost,
+                total: finalTotal,
+                paymentMethod: paymentMethod === "card" ? "Tarjeta" : "Yape",
+                deliveryMethod: checkoutData.deliveryMethod,
+            });
+        } catch (error) {
+            console.error("Error generating receipt:", error);
+            setReceiptFailed(true);
+        }
+
+        setIsProcessing(false);
+        setShowThankYouModal(true);
     };
 
     const resolveImg = (url?: string) => {
@@ -694,7 +754,7 @@ export function Payment() {
                                                 <p className="text-3xl font-bold tracking-widest text-purple-800 mt-1">
                                                     {COMPANY_YAPE_NUMBER.replace(/(\d{3})(\d{3})(\d{3})/, "$1 $2 $3")}
                                                 </p>
-                                                <p className="text-sm font-semibold text-purple-900 mt-1">Monto: S/ {finalTotal.toFixed(2)}</p>
+                                                <p className="text-sm font-semibold text-purple-900 mt-1">Monto: S/ {summary.finalTotal.toFixed(2)}</p>
                                             </div>
 
                                             <div>
@@ -743,9 +803,11 @@ export function Payment() {
                                                     </p>
                                                 </div>
                                             </div>
-                                            <span className="bg-sky-100 text-sky-800 text-xs font-semibold px-3 py-1 rounded-full">
-                                                Sandbox Activo
-                                            </span>
+                                            {USE_MP_SANDBOX && (
+                                                <span className="bg-sky-100 text-sky-800 text-xs font-semibold px-3 py-1 rounded-full">
+                                                    Sandbox Activo
+                                                </span>
+                                            )}
                                         </div>
                                         <p className="text-sm text-gray-600 mb-4">
                                             Al continuar, se generará una preferencia de pago con el SDK oficial de{" "}
@@ -753,6 +815,14 @@ export function Payment() {
                                             mismo navegador donde abriste tu cuenta de vendedor de MercadoPago, usa una ventana
                                             de incógnito o la pestaña de <strong>Tarjeta / Yape</strong> de arriba para pagar directo.
                                         </p>
+                                    </div>
+                                )}
+
+                                {cartNotice.length > 0 && !completedOrder && (
+                                    <div role="status" className="mt-4 bg-amber-50 border border-amber-200 rounded-lg p-4">
+                                        {cartNotice.map((change) => (
+                                            <p key={change} className="text-sm text-amber-800">{change}</p>
+                                        ))}
                                     </div>
                                 )}
 
@@ -768,12 +838,12 @@ export function Payment() {
                         <div className="lg:col-span-5">
                             <div className="sticky top-6 bg-white rounded-xl shadow-sm border border-gray-200 p-6 space-y-5">
                                 <h2 className="text-lg font-semibold text-gray-900 border-b border-gray-100 pb-3">
-                                    Resumen de tu Pedido ({items.length})
+                                    Resumen de tu Pedido ({summary.items.length})
                                 </h2>
 
                                 {/* Lista de productos con imagen */}
                                 <div className="max-h-60 overflow-y-auto space-y-3 pr-1">
-                                    {items.map((item) => (
+                                    {summary.items.map((item) => (
                                         <div key={item.id} className="flex items-center gap-3">
                                             <img
                                                 src={resolveImg(item.imageUrl)}
@@ -806,7 +876,7 @@ export function Payment() {
                                         <p>
                                             • Comprobante:{" "}
                                             <span className="font-medium text-gray-800 uppercase">
-                                                {checkoutInfo.documentType === "ruc"
+                                                {checkoutInfo.documentType === "factura"
                                                     ? `Factura (RUC: ${checkoutInfo.ruc})`
                                                     : `Boleta (DNI: ${checkoutInfo.dni})`}
                                             </span>
@@ -826,25 +896,25 @@ export function Payment() {
                                 <div className="space-y-2.5 border-t border-gray-200 pt-4">
                                     <div className="flex justify-between text-sm">
                                         <span className="text-gray-600">Subtotal</span>
-                                        <span className="font-medium">S/ {totalPrice.toFixed(2)}</span>
+                                        <span className="font-medium">S/ {summary.totalPrice.toFixed(2)}</span>
                                     </div>
                                     <div className="flex justify-between text-sm">
                                         <span className="text-gray-600">Costo de Envío</span>
-                                        <span className={`font-medium ${shippingCost === 0 ? "text-green-600" : ""}`}>
-                                            {shippingCost === 0 ? "Gratis" : `S/ ${shippingCost.toFixed(2)}`}
+                                        <span className={`font-medium ${summary.shippingCost === 0 ? "text-green-600" : ""}`}>
+                                            {summary.shippingCost === 0 ? "Gratis" : `S/ ${summary.shippingCost.toFixed(2)}`}
                                         </span>
                                     </div>
                                     <div className="border-t border-gray-200 pt-3 flex justify-between items-center">
                                         <span className="text-base font-bold text-gray-900">Total a Pagar</span>
                                         <span className="text-2xl font-bold text-[var(--Primary_5)]">
-                                            S/ {finalTotal.toFixed(2)}
+                                            S/ {summary.finalTotal.toFixed(2)}
                                         </span>
                                     </div>
                                 </div>
 
                                 <button
                                     onClick={handleSubmitPayment}
-                                    disabled={isProcessing}
+                                    disabled={isProcessing || completedOrder !== null}
                                     className={`w-full text-white py-3.5 px-4 rounded-xl font-semibold transition-all disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed flex items-center justify-center gap-2 shadow-md ${
                                         paymentMethod === "yape"
                                             ? "bg-purple-600 hover:bg-purple-700"
@@ -877,11 +947,11 @@ export function Payment() {
                                             Procesando pago...
                                         </>
                                     ) : paymentMethod === "mercadopago" ? (
-                                        `Ir a MercadoPago (S/ ${finalTotal.toFixed(2)})`
+                                        `Ir a MercadoPago (S/ ${summary.finalTotal.toFixed(2)})`
                                     ) : paymentMethod === "yape" ? (
-                                        `Pagar con Yape (S/ ${finalTotal.toFixed(2)})`
+                                        `Pagar con Yape (S/ ${summary.finalTotal.toFixed(2)})`
                                     ) : (
-                                        `Pagar con Tarjeta (S/ ${finalTotal.toFixed(2)})`
+                                        `Pagar con Tarjeta (S/ ${summary.finalTotal.toFixed(2)})`
                                     )}
                                 </button>
 
@@ -927,7 +997,9 @@ export function Payment() {
                                 Tu pedido ha sido procesado exitosamente.
                             </p>
                             <p className="text-sm text-gray-500">
-                                Tu comprobante PDF fue descargado y la transacción quedó registrada en MongoDB Atlas.
+                                {receiptFailed
+                                    ? "El pago quedó registrado, pero no se pudo generar el PDF. No vuelvas a pagar: revisa tu compra en Mis pedidos."
+                                    : "Tu comprobante PDF fue descargado y la transacción quedó registrada en MongoDB Atlas."}
                             </p>
                             {orderId && (
                                 <div className="mt-4 bg-blue-50 border border-blue-200 rounded-lg p-3">
@@ -939,8 +1011,6 @@ export function Payment() {
 
                         <button
                             onClick={() => {
-                                clearCart();
-                                sessionStorage.removeItem("checkoutData");
                                 setShowThankYouModal(false);
                                 navigate("/", { state: { orderSuccess: true, orderId } });
                             }}

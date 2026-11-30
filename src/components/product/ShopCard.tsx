@@ -9,6 +9,7 @@ import {
   submitProductReview,
   type ProductReview,
 } from "../../api/reviews";
+import { getErrorMessage } from "../../utils/errors";
 
 export type Product = {
   id: number;
@@ -84,7 +85,7 @@ export const ShopCard: React.FC<ShopCardProps> = ({
       mounted = false;
       window.removeEventListener("hurios-realtime-event", handleRealtimeReview);
     };
-  }, [product.id]);
+  }, [product.id, onRatingLoaded]);
 
   const handleOpenDetails = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -122,8 +123,8 @@ export const ShopCard: React.FC<ShopCardProps> = ({
       setNewComment("");
       setReviewSuccess("¡Tu reseña fue guardada exitosamente!");
       onRatingLoaded?.(product.id, avg, total);
-    } catch (err: any) {
-      setReviewError(err.message || "No se pudo guardar la reseña.");
+    } catch (err: unknown) {
+      setReviewError(getErrorMessage(err, "No se pudo guardar la reseña."));
     } finally {
       setSubmittingReview(false);
     }
@@ -162,11 +163,11 @@ export const ShopCard: React.FC<ShopCardProps> = ({
 
   return (
     <article
-      className={`bg-white rounded-lg shadow p-4 flex flex-col transition-transform hover:scale-105 ${
+      className={`product-card flex flex-col ${
         autoOpen ? "ring-2 ring-emerald-500" : ""
       }`}
     >
-      <div className="aspect-[4/3] w-full mb-3 overflow-hidden rounded">
+      <div className="product-card-media aspect-[5/3] w-full mb-2 overflow-hidden rounded-lg">
         <img
           src={imgError ? "/assets/imgs/placeholder.svg" : imageUrl}
           alt={product.name}
@@ -175,21 +176,22 @@ export const ShopCard: React.FC<ShopCardProps> = ({
         />
       </div>
 
-      <h3 className="text-lg font-semibold mb-1">{product.name}</h3>
-      <div className="flex items-center gap-1.5 mb-1">
+      <h3 className="px-1.5 text-base font-semibold leading-tight mb-1">{product.name}</h3>
+      <div className="px-1.5 flex items-center gap-1.5 mb-1">
         {renderStars(averageRating)}
         <span className="text-xs text-gray-500">
           {totalReviews > 0 ? `${averageRating.toFixed(1)} (${totalReviews})` : "Sin reseñas"}
         </span>
       </div>
-      <p className="text-sm text-gray-600 flex-1">{product.description || "Sin descripción"}</p>
+      <p className="px-1.5 text-xs text-gray-600 line-clamp-2 mb-1">{product.description || "Sin descripción"}</p>
+      <div className="flex-1" />
 
-      <div className="text-xl font-bold text-[var(--Primary_5)] mb-2">
+      <div className="px-1.5 text-xl font-bold text-white mb-2">
         S/ {Number(product.price).toFixed(2)}
       </div>
 
       {product.stock !== undefined && product.stock < 10 && product.stock > 0 && (
-        <div className="text-sm text-orange-600 font-medium mb-2 flex items-center gap-1">
+        <div className="stock-badge">
           <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
             <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
             <line x1="12" y1="9" x2="12" y2="13"></line>
@@ -209,10 +211,10 @@ export const ShopCard: React.FC<ShopCardProps> = ({
         </div>
       )}
 
-      <div className="flex flex-col gap-2">
+      <div className="flex flex-col gap-1.5">
         <button
           onClick={handleAddToCart}
-          className="w-full px-4 py-2 bg-[var(--Primary_5)] text-white rounded-md font-medium hover:bg-[#1e4a6f] transition-colors flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+          className="btn-primary w-full px-4 py-2 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
           aria-label={`Añadir ${product.name} al carrito`}
           disabled={isAdmin || (product.stock !== undefined && product.stock <= 0)}
           title={isAdmin ? "Los administradores no pueden comprar" : undefined}
@@ -230,10 +232,10 @@ export const ShopCard: React.FC<ShopCardProps> = ({
         </button>
         <button
           onClick={handleOpenDetails}
-          className="w-full px-4 py-2 border border-[var(--Primary_5)] text-[var(--Primary_5)] rounded-md font-medium hover:bg-[var(--Primary_5)] hover:text-white transition-colors cursor-pointer"
+          className="btn-outline w-full px-4 py-1.5 text-sm"
           aria-label={`Ver detalles de ${product.name}`}
         >
-          Ver detalles y reseñas
+          Ver detalles
         </button>
       </div>
 

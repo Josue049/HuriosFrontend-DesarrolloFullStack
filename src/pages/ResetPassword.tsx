@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { requestPasswordReset, verifyResetCode, resetPassword } from "../api/auth";
 import Navbar from "../components/layout/Navbar";
+import { getErrorMessage } from "../utils/errors";
 
 /*
  ResetPassword.tsx
@@ -46,8 +47,8 @@ export const ResetPassword: React.FC = () => {
       }
       setSuccessMsg(`Código enviado al correo ${email}. Revisa tu bandeja de entrada o spam.`);
       setStep("CODE");
-    } catch (err: any) {
-      setError(err.message || "Error al enviar el código de recuperación.");
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, "Error al enviar el código de recuperación."));
     } finally {
       setIsLoading(false);
     }
@@ -68,8 +69,8 @@ export const ResetPassword: React.FC = () => {
     try {
       await verifyResetCode(email, cleanCode);
       setStep("NEW_PASSWORD");
-    } catch (err: any) {
-      setError(err.message || "Código incorrecto o expirado. Por favor, verifica el código recibido.");
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, "Código incorrecto o expirado. Por favor, verifica el código recibido."));
     } finally {
       setIsLoading(false);
     }
@@ -85,8 +86,8 @@ export const ResetPassword: React.FC = () => {
         setDemoCode(data.code);
       }
       setSuccessMsg("Se ha generado y reenviado un nuevo código a tu correo.");
-    } catch (err: any) {
-      setError(err.message || "Error al reenviar el código.");
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, "Error al reenviar el código."));
     } finally {
       setIsLoading(false);
     }
@@ -115,8 +116,8 @@ export const ResetPassword: React.FC = () => {
       setTimeout(() => {
         navigate("/login");
       }, 3500);
-    } catch (err: any) {
-      setError(err.message || "Error al actualizar la contraseña.");
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, "Error al actualizar la contraseña."));
     } finally {
       setIsLoading(false);
     }

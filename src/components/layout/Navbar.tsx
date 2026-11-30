@@ -1,23 +1,15 @@
 
 import React, { useState, useEffect, useRef } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
+import CategoryIcon from "../product/CategoryIcon";
+import { CATEGORIES } from "../../constants/categories";
+import Logo from "../ui/Logo";
 import { useCart } from "../../context/CartContext";
 import { getToken, clearToken, getRole } from "../../utils/token";
 import { NavbarNotificationBell } from "../realtime/RealtimeNotifier";
 
 
-const categories = [
-  { id: 1, name: "Motor" },
-  { id: 2, name: "Neumáticos" },
-  { id: 3, name: "Carrocería" },
-  { id: 4, name: "Filtros" },
-  {id:5,name:"Suspensión"},
-  {id:6,name:"Frenos"},
-  {id:7,name:"Eléctrico"},
-  {id:8,name:"Accesorios"},
-  {id:9,name:"Transmisión"},
-  {id:10,name:"Lubricantes"}
-];
+const categoryUrl = (name: string) => `/products?category=${encodeURIComponent(name)}`;
 
 const Navbar: React.FC = () => {
   // menuOpen controla si el menú móvil está visible
@@ -28,7 +20,19 @@ const Navbar: React.FC = () => {
   const [userDropdownOpen, setUserDropdownOpen] = useState(false);
   const { totalItems } = useCart();
   const navigate = useNavigate();
+  const location = useLocation();
+  const activeCategory =
+    location.pathname === "/products" ? new URLSearchParams(location.search).get("category") : null;
   const userDropdownRef = useRef<HTMLDivElement>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [search, setSearch] = useState("");
+
+  const handleSearch = (e: React.FormEvent) => {
+    e.preventDefault();
+    const query = search.trim();
+    setSearchOpen(false);
+    navigate(query ? `/products?q=${encodeURIComponent(query)}` : "/products");
+  };
   
   // Verificar si hay sesión activa y rol
   const isAuthenticated = !!getToken();
@@ -49,58 +53,77 @@ const Navbar: React.FC = () => {
     clearToken();
     localStorage.removeItem('huriosRally_cart'); // Limpiar carrito también
     setUserDropdownOpen(false);
-    sessionStorage.removeItem('huriosRally_cart'); navigate('/');
+    sessionStorage.removeItem('huriosRally_cart');
+    sessionStorage.removeItem('checkoutData');
+    sessionStorage.removeItem('lastCheckoutSnapshot');
+    navigate('/');
   };
 
   return (
-    <header className="w-full bg-[var(--Primary_5)] text-white sticky top-0 z-50">
+    <header className="site-header w-full text-white sticky top-0 z-50">
       {/* contenedor principal */}
-      <div className="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between">
+      <div className="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
         {/* logo */}
         <Link to="/" className="flex items-center gap-2 sm:gap-3 flex-shrink-0">
-          <img src="/assets/imgs/logo.webp" alt="Hurios Rally" className="h-15 w-auto" />
+          <Logo />
         </Link>
 
         {/* nav desktop: oculto en lg- (visible en lg+) */}
         <nav className="hidden lg:flex items-center gap-4 xl:gap-6">
-          <Link to="/" className="hover:underline">Inicio</Link>
-          <Link to="/products" className="hover:underline">Productos</Link>
+          <NavLink to="/" end className="nav-link">Inicio</NavLink>
+          <NavLink to="/products" className="nav-link">Productos</NavLink>
 
-          {/* dropdown Categorias (desktop) */}
-          <div className="relative">
-            {/* botón que abre el dropdown */}
+          {/* menú de categorías (escritorio) */}
+          <div
+            onPointerEnter={(e) => e.pointerType === "mouse" && setCatsOpen(true)}
+            onPointerLeave={(e) => e.pointerType === "mouse" && setCatsOpen(false)}
+            onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && setCatsOpen(false)}
+            onKeyDown={(e) => e.key === "Escape" && setCatsOpen(false)}
+            className="relative"
+          >
             <button
-              onClick={() => setCatsOpen(v => !v)}
-              onMouseEnter={() => setCatsOpen(true)}
-              onMouseLeave={() => setCatsOpen(false)}
-              className="flex items-center gap-1 cursor-pointer"
+              type="button"
+              onClick={() => setCatsOpen(true)}
+              className={`nav-link flex items-center gap-1 cursor-pointer ${activeCategory ? "active" : ""}`}
               aria-expanded={catsOpen}
             >
               Categorías
-              <svg className="w-4 h-4" viewBox="0 0 20 20" fill="currentColor" aria-hidden>
+              <svg className={`w-4 h-4 transition-transform ${catsOpen ? "rotate-180" : ""}`} viewBox="0 0 20 20" fill="currentColor" aria-hidden>
                 <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06-.02L10 10.67l3.71-3.48a.75.75 0 111.04 1.08l-4.25 4a.75.75 0 01-1.04 0l-4.25-4a.75.75 0 01-.02-1.06z" clipRule="evenodd" />
               </svg>
             </button>
 
-            {/* lista de categorias; pointer-events por defecto permiten clicks */}
-            <ul
-              onMouseEnter={() => setCatsOpen(true)}
-              onMouseLeave={() => setCatsOpen(false)}
-              className={`absolute top-full left-0 mt-2 w-48 bg-white text-gray-800 rounded shadow-md transform transition-all ${
-                catsOpen ? "opacity-100 scale-100 visible" : "opacity-0 scale-95 invisible"
+            {/* el relleno superior evita que el menú se cierre al bajar el cursor */}
+            <div
+              className={`absolute top-full left-1/2 -translate-x-1/2 pt-3 transition ${
+                catsOpen ? "opacity-100 visible" : "opacity-0 invisible"
               }`}
               style={{ zIndex: 60 }}
             >
-              {categories.map(cat => (
-                <li key={cat.id} className="px-4 py-2 hover:bg-gray-100">
-                  {/* Link navegable; permite click */}
-                  <Link to={`/category/${cat.id}`} className="block">{cat.name}</Link>
-                </li>
-              ))}
-            </ul>
+              <div className="category-menu">
+                <ul className="grid grid-cols-2 gap-1">
+                  {CATEGORIES.map((name) => (
+                    <li key={name}>
+                      <Link
+                        to={categoryUrl(name)}
+                        onClick={() => setCatsOpen(false)}
+                        aria-current={activeCategory === name ? "page" : undefined}
+                        className="category-item"
+                      >
+                        <CategoryIcon name={name} />
+                        {name}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+                <Link to="/products" onClick={() => setCatsOpen(false)} className="btn-primary w-full mt-2 py-2 text-sm">
+                  Ver todos los productos
+                </Link>
+              </div>
+            </div>
           </div>
 
-          <Link to="/about" className="hover:underline">Nosotros</Link>
+          <NavLink to="/about" className="nav-link">Nosotros</NavLink>
           {isAdmin && (
             <Link to="/admin-profile" className="px-3 py-1.5 rounded-md bg-white text-[#27557a] font-semibold text-sm hover:bg-gray-100 transition-colors">
               Dashboard Admin
@@ -110,11 +133,24 @@ const Navbar: React.FC = () => {
 
         {/* acciones (cart, login, hamburger) */}
         <div className="flex items-center gap-2 sm:gap-3">
+          <button
+            type="button"
+            onClick={() => setSearchOpen((v) => !v)}
+            aria-label="Buscar productos"
+            aria-expanded={searchOpen}
+            className="icon-button"
+          >
+            <svg className="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" aria-hidden>
+              <circle cx="10.5" cy="10.5" r="7" />
+              <path d="M16 16l5 5" />
+            </svg>
+          </button>
+
           {/* carrito - oculto para admin */}
           {!isAdmin && (
             <Link 
               to="/cart"
-              className="inline-flex items-center p-1.5 sm:p-2 rounded hover:bg-white/10 flex-shrink-0 relative"
+              className="icon-button relative"
               aria-label={`Carrito de compras (${totalItems} items)`}
             >
             <svg width={24} viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -125,7 +161,7 @@ const Navbar: React.FC = () => {
               </g>
             </svg>
             {totalItems > 0 && (
-              <span className="absolute -top-1 -right-1 bg-red-500 text-white text-xs rounded-full h-5 w-5 flex items-center justify-center font-bold">
+              <span className="absolute -top-1 -right-1 bg-[var(--accent)] text-white text-xs rounded-full h-5 w-5 flex items-center justify-center font-bold">
                 {totalItems > 99 ? '99+' : totalItems}
               </span>
             )}
@@ -140,9 +176,9 @@ const Navbar: React.FC = () => {
             <button
               onClick={() => setUserDropdownOpen(!userDropdownOpen)}
               aria-label={isAuthenticated ? "Menú de usuario" : "Iniciar sesión"}
-              className="inline-flex items-center justify-center h-10 w-10 rounded-full bg-white text-[#27557a] hover:scale-105 transition flex-shrink-0 cursor-pointer"
+              className="icon-button"
             >
-              <svg className="w-5 h-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+              <svg className="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} aria-hidden>
                 <path d="M12 12c2.761 0 5-2.239 5-5s-2.239-5-5-5-5 2.239-5 5 2.239 5 5 5zm0 2c-4.418 0-8 2.239-8 5v1h16v-1c0-2.761-3.582-5-8-5z" />
               </svg>
             </button>
@@ -220,7 +256,27 @@ const Navbar: React.FC = () => {
       </div>
 
       {/* Mobile menu (visible cuando menuOpen=true) */}
-      <div className={`lg:hidden bg-[var(--Primary_5)] text-white ${menuOpen ? "block" : "hidden"}`}>
+      {searchOpen && (
+        <form onSubmit={handleSearch} role="search" className="max-w-6xl mx-auto px-4 pb-3 flex gap-2">
+          <input
+            autoFocus
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={(e) => e.key === "Escape" && setSearchOpen(false)}
+            placeholder="Buscar repuestos..."
+            aria-label="Buscar repuestos"
+            className="flex-1 min-w-0 rounded-lg border border-gray-300 px-3 py-2 text-sm"
+          />
+          <button type="submit" className="btn-primary px-4 py-2 text-sm">Buscar</button>
+        </form>
+      )}
+
+      <div
+        // cualquier enlace del menú móvil lo cierra
+        onClick={(e) => (e.target as HTMLElement).closest("a") && setMenuOpen(false)}
+        className={`lg:hidden text-white max-h-[75vh] overflow-y-auto ${menuOpen ? "block" : "hidden"}`}
+      >
         <div className="max-w-7xl mx-auto px-4 pb-4">
           <nav className="flex flex-col gap-2">
           <Link to="/" className="py-2 border-b border-white/10">Inicio</Link>
@@ -229,10 +285,13 @@ const Navbar: React.FC = () => {
           {/* details permite expandir categorias y seguir siendo accesible/clickable */}
           <details className="py-2 border-b border-white/10">
             <summary className="cursor-pointer">Categorías</summary>
-            <ul className="pl-4 mt-2">
-              {categories.map(c => (
-                <li key={c.id} className="py-1">
-                  <Link to={`/category/${c.id}`}>{c.name}</Link>
+            <ul className="grid grid-cols-2 gap-1 mt-2">
+              {CATEGORIES.map((name) => (
+                <li key={name}>
+                  <Link to={categoryUrl(name)} aria-current={activeCategory === name ? "page" : undefined} className="category-item">
+                    <CategoryIcon name={name} />
+                    {name}
+                  </Link>
                 </li>
               ))}
             </ul>

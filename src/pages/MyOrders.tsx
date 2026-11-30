@@ -5,13 +5,16 @@ import Footer from "../components/layout/Footer";
 import { getMyOrders, getSaleById, type PaymentSale } from "../api/payments";
 import { submitProductReview } from "../api/reviews";
 import { getToken } from "../utils/token";
+import { parseServerDate } from "../utils/dates";
+import { isConfirmedSale } from "../utils/sales";
+import { getErrorMessage } from "../utils/errors";
 
 function formatCurrency(value: number) {
   return `S/ ${value.toFixed(2)}`;
 }
 
 function formatDate(value: string) {
-  return new Date(value).toLocaleString("es-PE");
+  return parseServerDate(value).toLocaleString("es-PE");
 }
 
 function getDisplayDocumentType(documentType: string) {
@@ -62,7 +65,7 @@ export function MyOrders() {
   const sortedOrders = useMemo(
     () =>
       [...orders].sort(
-        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+        (a, b) => parseServerDate(b.createdAt).getTime() - parseServerDate(a.createdAt).getTime()
       ),
     [orders]
   );
@@ -97,10 +100,10 @@ export function MyOrders() {
       setReviewingProductId(null);
       setCommentText("");
       setRatingValue(5);
-    } catch (err: any) {
+    } catch (err: unknown) {
       setReviewFeedback((prev) => ({
         ...prev,
-        [productId]: err.message || "Error al guardar la valoración.",
+        [productId]: getErrorMessage(err, "Error al guardar la valoración."),
       }));
     } finally {
       setSubmittingReview(false);
@@ -232,7 +235,8 @@ export function MyOrders() {
 
                   <section>
                     <h4 className="text-lg font-semibold text-gray-900 mb-3">
-                      Productos adquiridos (puedes calificar tu compra)
+                      Productos del pedido
+                      {isConfirmedSale(selectedOrder) && " (puedes calificar tu compra)"}
                     </h4>
                     <div className="space-y-3">
                       {(selectedOrder.items || []).map((item) => {
@@ -258,7 +262,7 @@ export function MyOrders() {
                                 <p className="font-semibold text-gray-900">
                                   {formatCurrency(item.subtotal)}
                                 </p>
-                                {prodId && (
+                                {prodId && isConfirmedSale(selectedOrder) && (
                                   <button
                                     type="button"
                                     onClick={() => {

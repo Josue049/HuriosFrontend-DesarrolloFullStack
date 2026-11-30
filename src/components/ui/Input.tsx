@@ -26,7 +26,7 @@ export function Input({
     pattern, 
     onChange, 
     onKeyPress,
-    rightIcon 
+    rightIcon
 }: InputProps) {
     //Asignar el id del label al input
     const id = label.toLowerCase().replace(/\s+/g, '-');

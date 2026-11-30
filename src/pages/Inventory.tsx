@@ -1,10 +1,11 @@
 import React from "react";
 import Navbar from "../components/layout/Navbar";
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import ProductCard from "../components/product/ProductCard";
 import { useNavigate } from "react-router-dom";
 import { searchProducts, addStockToProduct, createProduct, uploadImage, deleteProduct, updateProduct, syncProductsFromApi, type Product as ProductType } from "../api/products";
 import { API_BASE_URL } from "../config/api";
+import { CATEGORIES } from "../constants/categories";
 
 
 type Product = ProductType & {
@@ -34,6 +35,7 @@ export function Inventory() {
     const [editName, setEditName] = useState("");
     const [editDesc, setEditDesc] = useState("");
     const [editPrice, setEditPrice] = useState("");
+    const [editCategory, setEditCategory] = useState("");
     const [editPreview, setEditPreview] = useState<string | null>(null);
     const [editSelectedFile, setEditSelectedFile] = useState<File | null>(null);
     const editFileRef = useRef<HTMLInputElement | null>(null);
@@ -51,36 +53,11 @@ export function Inventory() {
     const [selectedFile, setSelectedFile] = useState<File | null>(null);
     const fileRef = useRef<HTMLInputElement | null>(null);
 
-    // Cargar productos al montar el componente y suscribirse a eventos WebSocket en tiempo real
-    useEffect(() => {
-        const handleRealtime = () => {
-            loadProducts();
-        };
-        window.addEventListener("hurios-realtime-event", handleRealtime);
-        return () => window.removeEventListener("hurios-realtime-event", handleRealtime);
-    }, [query]);
-    useEffect(() => {
-        loadProducts();
-    }, []);
-
-    // Buscar productos cuando cambia la query (con debounce)
-    useEffect(() => {
-        const timer = setTimeout(() => {
-            if (activeTab === "search") {
-                loadProducts();
-            }
-        }, 300);
-        return () => clearTimeout(timer);
-    }, [query, activeTab]);
-
-    const loadProducts = async () => {
+    const loadProducts = useCallback(async () => {
         try {
             setLoading(true);
             setError(null);
-            const data = await searchProducts(query);
-            console.log('Productos cargados:', data);
-            console.log('URLs de imágenes:', data.map(p => ({ id: p.id, name: p.name, imageUrl: p.imageUrl })));
-            setProducts(data);
+            setProducts(await searchProducts(query));
         } catch (err: unknown) {
             if (err instanceof Error) {
                 setError(err.message);
@@ -90,7 +67,23 @@ export function Inventory() {
         } finally {
             setLoading(false);
         }
-    };
+    }, [query]);
+
+    // Recargar ante eventos en tiempo real
+    useEffect(() => {
+        const handleRealtime = () => {
+            loadProducts();
+        };
+        window.addEventListener("hurios-realtime-event", handleRealtime);
+        return () => window.removeEventListener("hurios-realtime-event", handleRealtime);
+    }, [loadProducts]);
+
+    // Carga inicial y búsqueda (con debounce)
+    useEffect(() => {
+        if (activeTab !== "search") return;
+        const timer = setTimeout(loadProducts, 300);
+        return () => clearTimeout(timer);
+    }, [loadProducts, activeTab]);
 
     const filtered = products;
     const navigate = useNavigate();
@@ -165,6 +158,10 @@ export function Inventory() {
         }
         if (!newPrice) {
             setError("El precio del producto es requerido");
+            return;
+        }
+        if (!(Number(newPrice) > 0)) {
+            setError("El precio debe ser un número mayor a 0");
             return;
         }
 
@@ -286,6 +283,7 @@ export function Inventory() {
             setEditName(product.name);
             setEditDesc(product.description || "");
             setEditPrice(product.price.toString());
+            setEditCategory(product.category || "");
             setEditPreview(product.imageUrl || null);
             setEditSelectedFile(null);
         }
@@ -330,9 +328,11 @@ export function Inventory() {
             }
 
             // Actualizar el producto
-            const updateData: { name: string; description?: string; price: number; imageUrl?: string } = {
+            // Una cadena vacía le indica al servidor que borre el campo
+            const updateData: { name: string; description: string; category: string; price: number; imageUrl?: string } = {
                 name: editName.trim(),
-                description: editDesc.trim() || undefined,
+                description: editDesc.trim(),
+                category: editCategory,
                 price: priceNum,
             };
             
@@ -462,16 +462,9 @@ export function Inventory() {
                                 <label className="block text-sm font-medium mb-1">Categoría</label>
                                 <select value={newCategory} onChange={(e) => setNewCategory(e.target.value)} className="w-full px-3 py-2 border rounded-md">
                                     <option value="">Seleccionar categoría</option>
-                                    <option value="Motor">Motor</option>
-                                    <option value="Suspensión">Suspensión</option>
-                                    <option value="Frenos">Frenos</option>
-                                    <option value="Eléctrico">Eléctrico</option>
-                                    <option value="Accesorios">Accesorios</option>
-                                    <option value="Transmisión">Transmisión</option>
-                                    <option value="Carrocería">Carrocería</option>
-                                    <option value="Neumáticos">Neumáticos</option>
-                                    <option value="Lubricantes">Lubricantes</option>
-                                    <option value="Filtros">Filtros</option>
+                                    {CATEGORIES.map((category) => (
+                                        <option key={category} value={category}>{category}</option>
+                                    ))}
                                 </select>
                             </div>
                             <div>
@@ -586,6 +579,23 @@ export function Inventory() {
                                                 disabled={editLoading}
                                             />
                                         </div>
+                                    </div>
+                                    <div>
+                                        <label className="block text-sm font-medium mb-1">Categoría</label>
+                                        <select
+                                            value={editCategory}
+                                            onChange={(e) => setEditCategory(e.target.value)}
+                                            className="w-full px-3 py-2 border rounded-md"
+                                            disabled={editLoading}
+                                        >
+                                            <option value="">Sin categoría</option>
+                                            {editCategory && !CATEGORIES.includes(editCategory) && (
+                                                <option value={editCategory}>{editCategory}</option>
+                                            )}
+                                            {CATEGORIES.map((category) => (
+                                                <option key={category} value={category}>{category}</option>
+                                            ))}
+                                        </select>
                                     </div>
                                     <div>
                                         <label className="block text-sm font-medium mb-1">Descripción</label>

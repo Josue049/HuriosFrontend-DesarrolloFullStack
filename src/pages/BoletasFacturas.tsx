@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Navbar from "../components/layout/Navbar";
 import { getAllSales, getSaleById, type PaymentSale } from "../api/payments";
-import { generateBoletaPDF, generateFacturaPDF } from "../utils/pdfGenerator";
+import { downloadReceipt } from "../utils/receipt";
+import { parseServerDate, toDateKey } from "../utils/dates";
+import { formatPaymentLabel, isConfirmedSale, normalizePaymentMethod } from "../utils/sales";
 
 type InvoiceRow = {
   id: number;
@@ -21,8 +23,9 @@ function formatCurrency(amount: number) {
   return `S/ ${amount.toFixed(2)}`;
 }
 
-function formatLongDate(date: string) {
-  return new Date(date).toLocaleDateString("es-PE", {
+function formatLongDate(dateKey: string) {
+  // Sin la hora, "YYYY-MM-DD" se interpreta como UTC y retrocede un día en Perú
+  return new Date(`${dateKey}T00:00:00`).toLocaleDateString("es-PE", {
     weekday: "long",
     day: "numeric",
     month: "long",
@@ -83,9 +86,11 @@ export default function BoletasFacturas() {
   const invoices = useMemo(
     () =>
       sales
+        .filter(isConfirmedSale)
         .map(mapSaleToInvoice)
         .sort(
-          (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime(),
+          (a, b) =>
+            parseServerDate(b.date).getTime() - parseServerDate(a.date).getTime(),
         ),
     [sales],
   );
@@ -94,7 +99,7 @@ export default function BoletasFacturas() {
     const grouped: Record<string, InvoiceRow[]> = {};
 
     invoices.forEach((invoice) => {
-      const isoDate = new Date(invoice.date).toISOString().slice(0, 10);
+      const isoDate = toDateKey(parseServerDate(invoice.date));
       if (!grouped[isoDate]) {
         grouped[isoDate] = [];
       }
@@ -113,7 +118,7 @@ export default function BoletasFacturas() {
 
     return Array.from({ length: lastDay }, (_, index) => {
       const date = new Date(year, month, index + 1);
-      const iso = date.toISOString().slice(0, 10);
+      const iso = toDateKey(date);
 
       return {
         iso,
@@ -129,51 +134,30 @@ export default function BoletasFacturas() {
       setError(null);
 
       const sale = await getSaleById(invoiceId);
-      const items = (sale.items || []).map((item) => ({
-        name: item.product?.name || `Producto #${item.product?.id || item.id}`,
-        quantity: item.quantity,
-        unitPrice: item.unitPrice,
-        total: item.subtotal,
-      }));
-
-      const currentDate = new Date(sale.createdAt).toLocaleDateString("es-PE");
-      const paymentMethodLabel = sale.paymentMethod;
-      const deliveryMethodLabel = sale.deliveryMethod;
-      const invoiceType = getInvoiceType(sale.documentType);
-      const paddedId = String(sale.id).padStart(5, "0");
-
-      if (invoiceType === "boleta") {
-        await generateBoletaPDF({
-          boletaNumber: `B001-${paddedId}`,
-          date: currentDate,
-          clientName: sale.fullName,
-          clientDNI: sale.dni || "---",
-          items,
-          subtotal: sale.subtotal,
-          igv: sale.total - sale.total / 1.18,
-          total: sale.total,
-          paymentMethod: paymentMethodLabel,
-          deliveryMethod: deliveryMethodLabel,
-        });
-      } else {
-        await generateFacturaPDF({
-          facturaNumber: `F001-${paddedId}`,
-          date: currentDate,
-          clientName: sale.companyName || sale.fullName,
-          clientRUC: sale.ruc || "---",
-          clientAddress: sale.companyAddress || sale.deliveryAddress || "---",
-          items,
-          subtotal: sale.subtotal,
-          anticipos: 0,
-          descuentos: 0,
-          valorVenta: sale.total / 1.18,
-          isc: 0,
-          igv: sale.total - sale.total / 1.18,
-          total: sale.total,
-          paymentMethod: paymentMethodLabel,
-          deliveryMethod: deliveryMethodLabel,
-        });
+      if (!isConfirmedSale(sale)) {
+        throw new Error("Solo se emiten comprobantes de ventas confirmadas.");
       }
+
+      await downloadReceipt({
+        orderId: sale.id,
+        date: parseServerDate(sale.createdAt).toLocaleDateString("es-PE"),
+        documentType: sale.documentType,
+        fullName: sale.fullName,
+        dni: sale.dni,
+        companyName: sale.companyName,
+        ruc: sale.ruc,
+        companyAddress: sale.companyAddress || sale.deliveryAddress,
+        items: (sale.items || []).map((item) => ({
+          name: item.product?.name || `Producto #${item.product?.id || item.id}`,
+          quantity: item.quantity,
+          unitPrice: item.unitPrice,
+          total: item.subtotal,
+        })),
+        shippingCost: sale.shippingCost,
+        total: sale.total,
+        paymentMethod: formatPaymentLabel(normalizePaymentMethod(sale.paymentMethod)),
+        deliveryMethod: sale.deliveryMethod,
+      });
     } catch (err: unknown) {
       if (err instanceof Error) {
         setError(err.message);
@@ -355,7 +339,7 @@ export default function BoletasFacturas() {
                           <span className="mx-2">•</span>
                           <span>{invoice.status}</span>
                           <span className="mx-2">•</span>
-                          <span>{new Date(invoice.date).toLocaleDateString("es-PE")}</span>
+                          <span>{parseServerDate(invoice.date).toLocaleDateString("es-PE")}</span>
                         </div>
                       </div>
 

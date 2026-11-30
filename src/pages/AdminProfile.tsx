@@ -9,27 +9,30 @@ import { getAllProducts } from "../api/products";
 import { type Product } from "../components/product/ShopCard";
 import { getToken, clearToken } from "../utils/token";
 import { useAdminSessionTimeout } from "../hooks/useAdminSessionTimeout";
+import { downloadExportReport, type ExportType } from "../api/exports";
+import { API_BASE_URL } from "../config/api";
+import { parseServerDate, toDateKey } from "../utils/dates";
+import {
+  formatPaymentLabel,
+  getSaleAmount,
+  isConfirmedSale,
+  normalizePaymentMethod,
+} from "../utils/sales";
 import {
   sendRealtimeBroadcast,
   type RealtimeEventPayload,
 } from "../components/realtime/RealtimeNotifier";
+import { getErrorMessage } from "../utils/errors";
 
 type PeriodFilter = "all" | "today" | "7d" | "30d";
 type PaymentFilter = "all" | "card" | "yape" | "mercadopago";
 type StockFilter = "all" | "critical" | "normal" | "out";
 
-function normalizePaymentMethod(method?: string): "card" | "yape" | "mercadopago" {
-  const m = (method || "").toLowerCase();
-  if (m.includes("yape")) return "yape";
-  if (m.includes("mercado")) return "mercadopago";
-  return "card";
-}
-
-function formatPaymentLabel(key: "card" | "yape" | "mercadopago"): string {
-  if (key === "yape") return "Yape";
-  if (key === "mercadopago") return "MercadoPago";
-  return "Tarjeta";
-}
+const EXPORTS: { type: ExportType; label: string }[] = [
+  { type: "sales", label: "Exportar ventas" },
+  { type: "products", label: "Exportar productos" },
+  { type: "clients", label: "Exportar clientes" },
+];
 
 export function AdminProfile() {
   useAdminSessionTimeout();
@@ -61,6 +64,21 @@ export function AdminProfile() {
   const [promoMessage, setPromoMessage] = useState("");
   const [promoProductId, setPromoProductId] = useState<string>("");
   const [promoStatus, setPromoStatus] = useState<string | null>(null);
+
+  const [exporting, setExporting] = useState<ExportType | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
+
+  const handleExport = async (type: ExportType) => {
+    setExporting(type);
+    setExportError(null);
+    try {
+      await downloadExportReport(type);
+    } catch (err: unknown) {
+      setExportError(getErrorMessage(err, "No se pudo exportar el reporte."));
+    } finally {
+      setExporting(null);
+    }
+  };
 
   // Estados de edición de perfil
   const [loading, setLoading] = useState(false);
@@ -106,9 +124,9 @@ export function AdminProfile() {
         setTelefono(data.phone || "");
         setDireccion(data.address || "");
         setProfileImageUrl(data.profileImage || null);
-      } catch (err: any) {
-        setError(err.message || "Error al cargar los datos del perfil");
-        if (err.message?.includes("No autorizado")) {
+      } catch (err: unknown) {
+        setError(getErrorMessage(err, "Error al cargar los datos del perfil"));
+        if (getErrorMessage(err, "").includes("No autorizado")) {
           clearToken();
           navigate("/login");
         }
@@ -130,7 +148,7 @@ export function AdminProfile() {
 
       if (detail.type === "NEW_SALE") {
         const saleTotal = Number(detail.data?.total || 0);
-        const orderId = Number(detail.data?.orderId || 0);
+        const orderId = Number(detail.data?.saleId || 0);
         if (saleTotal > 0) {
           setLiveSessionDelta((prev) => prev + saleTotal);
         }
@@ -187,8 +205,11 @@ export function AdminProfile() {
     const ms30d = now.getTime() - 30 * 24 * 60 * 60 * 1000;
 
     return sales.filter((sale) => {
+      // Las ventas pendientes o rechazadas no son ingresos
+      if (!isConfirmedSale(sale)) return false;
+
       if (periodFilter !== "all" && sale.createdAt) {
-        const createdTime = new Date(sale.createdAt).getTime();
+        const createdTime = parseServerDate(sale.createdAt).getTime();
         if (periodFilter === "today" && createdTime < startOfToday) return false;
         if (periodFilter === "7d" && createdTime < ms7d) return false;
         if (periodFilter === "30d" && createdTime < ms30d) return false;
@@ -227,8 +248,9 @@ export function AdminProfile() {
 
   // KPIs calculados sobre el segmento activo
   const totalRevenue = useMemo(
-    () => filteredSales.reduce((acc, s) => acc + (Number(s.total) || 0), 0),
-    [filteredSales]
+    () =>
+      filteredSales.reduce((acc, s) => acc + getSaleAmount(s, categoryFilter, productById), 0),
+    [filteredSales, categoryFilter, productById]
   );
 
   const totalOrders = filteredSales.length;
@@ -278,20 +300,20 @@ export function AdminProfile() {
     const map = new Map<string, { label: string; revenue: number; orders: number }>();
 
     const sortedChronological = [...filteredSales].sort((a, b) => {
-      const tA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
-      const tB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+      const tA = a.createdAt ? parseServerDate(a.createdAt).getTime() : 0;
+      const tB = b.createdAt ? parseServerDate(b.createdAt).getTime() : 0;
       return tA - tB;
     });
 
     for (const sale of sortedChronological) {
-      const dateObj = sale.createdAt ? new Date(sale.createdAt) : new Date();
-      const isoDay = dateObj.toISOString().slice(0, 10);
+      const dateObj = sale.createdAt ? parseServerDate(sale.createdAt) : new Date();
+      const isoDay = toDateKey(dateObj);
       const label = dateObj.toLocaleDateString("es-PE", {
         day: "2-digit",
         month: "short",
       });
       const prev = map.get(isoDay) || { label, revenue: 0, orders: 0 };
-      prev.revenue += Number(sale.total) || 0;
+      prev.revenue += getSaleAmount(sale, categoryFilter, productById);
       prev.orders += 1;
       map.set(isoDay, prev);
     }
@@ -299,7 +321,7 @@ export function AdminProfile() {
     const list = Array.from(map.values()).slice(-7);
     const maxRev = Math.max(...list.map((d) => d.revenue), 1);
     return { list, maxRev };
-  }, [filteredSales]);
+  }, [filteredSales, categoryFilter, productById]);
 
   // Gráfica 2: Ingresos por Ventas vs Valor en Stock por Categoría
   const categoryAnalytics = useMemo(() => {
@@ -360,7 +382,7 @@ export function AdminProfile() {
     for (const s of filteredSales) {
       const key = normalizePaymentMethod(s.paymentMethod);
       totals[key].count += 1;
-      totals[key].amount += Number(s.total) || 0;
+      totals[key].amount += getSaleAmount(s, categoryFilter, productById);
     }
 
     const grandTotal = Math.max(
@@ -394,7 +416,7 @@ export function AdminProfile() {
         pct: Math.round((totals.mercadopago.amount / grandTotal) * 100),
       },
     ];
-  }, [filteredSales]);
+  }, [filteredSales, categoryFilter, productById]);
 
   // Matriz de Inteligencia Comercial: Top Más Vendidos vs Candidatos a Promoción (Sobrestock / Baja Rotación)
   const productPerformance = useMemo(() => {
@@ -453,7 +475,7 @@ export function AdminProfile() {
     if (!promoMessage.trim()) return;
 
     const selectedProd = products.find((p) => String(p.id) === promoProductId);
-    const payload: Record<string, any> = {
+    const payload: Record<string, unknown> = {
       type: "PROMOTION",
       message: promoMessage.trim(),
       data: {
@@ -501,8 +523,8 @@ export function AdminProfile() {
       });
       setSuccess("Datos de administrador actualizados correctamente.");
       setIsEditing(false);
-    } catch (err: any) {
-      setError(err.message || "Error al guardar los cambios");
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, "Error al guardar los cambios"));
     } finally {
       setLoading(false);
     }
@@ -532,8 +554,8 @@ export function AdminProfile() {
         setProfileImageUrl(response.imageUrl);
         setSuccess("Foto de perfil actualizada.");
       }
-    } catch (err: any) {
-      setError(err.message || "Error al subir la imagen");
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, "Error al subir la imagen"));
     } finally {
       setUploadingImage(false);
     }
@@ -589,6 +611,18 @@ export function AdminProfile() {
                 </svg>
                 <span>Boletas y Facturas</span>
               </button>
+              {EXPORTS.map((report) => (
+                <button
+                  key={report.type}
+                  type="button"
+                  disabled={exporting !== null}
+                  onClick={() => void handleExport(report.type)}
+                  className="inline-flex items-center justify-center px-3.5 py-2.5 border border-gray-300 text-gray-700 hover:bg-gray-50 disabled:opacity-50 font-medium rounded-md transition cursor-pointer text-sm"
+                >
+                  {exporting === report.type ? "Exportando..." : report.label}
+                </button>
+              ))}
+              {exportError && <p className="w-full text-sm text-red-600">{exportError}</p>}
               <button
                 type="button"
                 onClick={() => setShowProfileEditor((prev) => !prev)}
@@ -1285,7 +1319,11 @@ export function AdminProfile() {
                   <div className="w-20 h-20 rounded-full bg-[#27557a] flex items-center justify-center text-white text-2xl font-bold overflow-hidden">
                     {profileImageUrl ? (
                       <img
-                        src={`${import.meta.env.VITE_API_URL || "http://localhost:8080"}${profileImageUrl}`}
+                        src={
+                          profileImageUrl.startsWith("http")
+                            ? profileImageUrl
+                            : `${API_BASE_URL}${profileImageUrl}`
+                        }
                         alt="Foto de perfil"
                         className="w-full h-full object-cover"
                       />

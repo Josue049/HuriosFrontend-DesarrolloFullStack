@@ -7,6 +7,7 @@ import { getToken } from "../utils/token";
 import { useRoleProtection } from "../hooks/useRoleProtection";
 import { API_BASE_URL } from "../config/api";
 import { getUserProfile } from "../api/user";
+import { getShippingCost } from "../utils/shipping";
 
 type DocumentType = "dni" | "factura";
 type DeliveryMethod = "pickup" | "delivery";
@@ -28,24 +29,36 @@ interface CheckoutFormData {
     deliveryDistrict: string;
 }
 
+const EMPTY_FORM: CheckoutFormData = {
+    fullName: "",
+    phone: "",
+    documentType: "dni",
+    dni: "",
+    companyName: "",
+    ruc: "",
+    companyAddress: "",
+    deliveryMethod: "pickup",
+    deliveryAddress: "",
+    deliveryReference: "",
+    deliveryDistrict: "",
+};
+
+// Recupera lo ya escrito al volver desde la página de pago
+function loadSavedForm(): CheckoutFormData {
+    try {
+        const saved = JSON.parse(sessionStorage.getItem("checkoutData") || "{}");
+        return { ...EMPTY_FORM, ...saved };
+    } catch {
+        return EMPTY_FORM;
+    }
+}
+
 export function Checkout() {
     useRoleProtection('checkout'); // Bloquear acceso a admins
     const API_BASE = API_BASE_URL;
     const navigate = useNavigate();
     const { items, totalItems, totalPrice } = useCart();
-    const [formData, setFormData] = useState<CheckoutFormData>({
-        fullName: "",
-        phone: "",
-        documentType: "dni",
-        dni: "",
-        companyName: "",
-        ruc: "",
-        companyAddress: "",
-        deliveryMethod: "pickup",
-        deliveryAddress: "",
-        deliveryReference: "",
-        deliveryDistrict: "",
-    });
+    const [formData, setFormData] = useState<CheckoutFormData>(loadSavedForm);
     const [errors, setErrors] = useState<Record<string, string>>({});
 
     // Verificar autenticacion
@@ -79,7 +92,7 @@ export function Checkout() {
         }
     }, [items, navigate]);
 
-    const shippingCost = totalPrice >= 200 ? 0 : 10;
+    const shippingCost = getShippingCost(totalPrice, formData.deliveryMethod);
     const finalTotal = totalPrice + shippingCost;
 
     const handleInputChange = (
@@ -91,7 +104,7 @@ export function Checkout() {
         let newValue = value;
         
         // Campos que solo permiten letras (nombres)
-        if (name === "fullName" || name === "companyName" || name === "deliveryDistrict") {
+        if (name === "fullName") {
             // Permitir solo letras, espacios, tildes y caracteres especiales del espanol
             newValue = value.replace(/[^a-zA-ZáéíóúÁÉÍÓÚñÑüÜ\s]/g, "");
         }

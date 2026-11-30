@@ -45,7 +45,7 @@ export async function getAllProducts(category?: string): Promise<Product[]> {
     }
 
     const items = await res.json();
-    return Array.isArray(items) ? items.map((p: any) => ({
+    return Array.isArray(items) ? items.map((p: Product & { image_url?: string }) => ({
       ...p,
       imageUrl: p.imageUrl || p.image_url,
     })) : [];
@@ -71,7 +71,7 @@ export async function searchProducts(query: string): Promise<Product[]> {
     }
 
     const items = await res.json();
-    return Array.isArray(items) ? items.map((p: any) => ({
+    return Array.isArray(items) ? items.map((p: Product & { image_url?: string }) => ({
       ...p,
       imageUrl: p.imageUrl || p.image_url,
     })) : [];
@@ -163,7 +163,7 @@ export async function uploadImage(file: File): Promise<{ imageUrl: string; filen
 
 export async function updateProduct(
   productId: number,
-  productData: { name?: string; description?: string; price?: number; imageUrl?: string }
+  productData: { name?: string; description?: string; category?: string; price?: number; imageUrl?: string }
 ): Promise<Product> {
   const token = getToken();
   if (!token) {
@@ -226,6 +226,7 @@ export async function createProduct(productData: {
   price: number;
   description?: string;
   stock?: number;
+  category?: string;
   imageUrl?: string;
 }): Promise<Product> {
   const token = getToken();
